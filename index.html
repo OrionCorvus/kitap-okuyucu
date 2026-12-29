@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="tr"><head>
+<meta charset="utf-8">
+<title>Kitap okuyucu</title>
+<meta name="claude:search" content="PDF kitap okuma uygulaması (e-kitap okuyucu, ebook reader). Kişi PDF kitaplarını ahşap raflı kitaplığına ekler, kâğıt görünümlü sayfalarda gerçek kitap gibi çevirerek okur. Renkli kalemlerle altını çizer, fosforluyla işaretler, serbest çizer, not ve ayraç bırakır; hepsi cihazları arasında eşitlenir. Mavi ışığı azaltan göz koruma ayarı vardır.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Figtree:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400;0,7..72,600;0,7..72,700;1,7..72,400&display=swap">
+<link rel="stylesheet" href="app.css">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-192.png">
+<meta name="theme-color" content="#0f4c5c"><meta name="apple-mobile-web-app-title" content="Okuyucu">
+<script src="config.js"></script>
+<script>window.OKUR_PWA=1;if(/(access_token|error)=/.test(location.hash)){window.okurDonus=location.hash.slice(1);let h='';try{h=localStorage.getItem('okurDon')||''}catch{}history.replaceState(null,'',location.pathname+h)}addEventListener('beforeinstallprompt',e=>{e.preventDefault();window.kurOlay=e;dispatchEvent(new Event('kurhazir'))})</script>
+</head><body>
+
+<main id="lib">
+  <header class="hero"><div class="in">
+    <div class="top"><h1>Kitaplığım</h1><button id="kur" class="kur" hidden>Uygulamayı kur</button><button id="add" class="cta">PDF ekle</button></div>
+    <div id="now"></div>
+  </div></header>
+  <section class="in shelf" aria-label="Kitaplar">
+    <div class="tools" id="tools" hidden>
+      <input id="filter" type="search" placeholder="Kitap veya yazar ara" aria-label="Kitap veya yazar ara">
+      <select id="sort" aria-label="Sıralama"><option value="read">Son okunan</option><option value="added">Son eklenen</option><option value="title">Ada göre</option></select>
+    </div>
+    <div id="grid"></div>
+    <p id="sync" role="status"></p>
+    <p id="drv" hidden><button class="cta"></button><button>Drive bağlantısını kes</button></p>
+    <p class="giz"><a href="gizlilik.html">Gizlilik</a></p>
+  </section>
+  <div id="drop" hidden>PDF'i buraya bırak</div>
+</main>
+
+<div id="rd" hidden>
+  <div id="stage" tabindex="-1">
+    <div id="book" hidden><i></i><b class="gut"></b><i></i></div>
+    <div id="tv" hidden><div id="clip"><div id="roll"><div id="under"></div><div id="flow"></div><svg id="inkt"></svg></div></div></div>
+    <div id="pv" hidden><div id="spread"></div></div>
+    <div id="ribbon" hidden></div>
+    <div id="live"></div>
+    <div id="flip" aria-hidden="true" hidden></div>
+  </div>
+  <button id="prev" class="edge" aria-label="Önceki sayfa"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+  <button id="next" class="edge" aria-label="Sonraki sayfa"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+  <div id="foot"><span id="where"></span><span id="pct"></span></div>
+  <header id="bar">
+    <button id="back" class="ic" aria-label="Kitaplığa dön"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+    <b id="bt"></b>
+    <button id="mark" class="ic" aria-label="Ayraç" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 4h10v16l-5-4-5 4z"/></svg></button>
+    <button id="pen" class="ic" aria-label="Kalemler" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M4 20l1-5L16 4l4 4L9 19zM14 6l4 4"/></svg></button>
+    <button id="find" class="ic" aria-label="Kitapta ara"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M15.5 15.5L20 20"/></svg></button>
+    <button id="toc" class="ic" aria-label="İçindekiler, ayraçlar ve notlar"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg></button>
+    <button id="look" class="ic" aria-label="Görünüm ayarları"><svg viewBox="0 0 24 24"><path d="M3 18L8 6l5 12M5 14h6M14 18l3.5-8 3.5 8M15.3 15.5h4.4"/></svg></button>
+  </header>
+  <footer id="scrub">
+    <input id="pos" type="range" min="0" value="0" step="1" aria-label="Kitaptaki yer">
+    <div><span id="posl"></span><button id="undo" hidden>Eski yerime dön</button><button id="fit" hidden>Ekrana sığdır</button><button id="full" hidden>Tam ekran</button></div>
+  </footer>
+  <div id="pens" role="toolbar" aria-label="Kalem kutusu" hidden></div>
+  <div id="pop" hidden></div>
+  <aside id="side" hidden aria-label="Panel">
+    <div class="sh"><b id="st"></b><button class="ic" id="sx" aria-label="Kapat"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="sb"></div>
+  </aside>
+  <div id="load" role="status"><div id="shut"></div><b></b><progress max="1"></progress><button id="lx">Vazgeç</button></div>
+</div>
+
+<div id="warm" hidden></div>
+<div id="toast" role="status" hidden><span></span><button></button></div>
+<input id="file" type="file" accept="application/pdf,.pdf" multiple hidden>
+<dialog id="dlg"><form method="dialog" id="df"></form></dialog>
+<script type="module" src="app.js"></script>
+</body></html>
