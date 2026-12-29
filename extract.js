@@ -17,6 +17,21 @@ const mode = (a, step) => {
   }
   return best * step;
 };
+// Taranmış kitaplarda satır sonu tiresi çoğu kez kaybolur: "ol / dum". Yazısı iki yana yaslı sayfada
+// tirenin yeri boş kalır, yani satır komşularından tam bir tire boyu kısa biter. g = eksik kalan boy (harf boyuna göre).
+function gaps(lines) {
+  lines.forEach((l, i) => {
+    let r = l.x1;
+    for (let j = Math.max(0, i - 8); j <= i + 8 && j < lines.length; j++) {
+      const q = lines[j];
+      if (Math.abs(q.h - l.h) < 1 && q.x1 - l.x1 < l.h && Math.abs(q.x0 - l.x0) < 6 * l.h) r = Math.max(r, q.x1);
+    }
+    l.g = (r - l.x1) / l.h;
+  });
+}
+const cutAt = (l, n) => /\p{L}$/u.test(l.t) && !!n && LOW.test(n.t);
+const ALONE = new Set('bu ve gibi sonra çok hiç özel için ama veya daha bir her olan olarak kadar fazla'.split(' '));
+const words = t => t.toLocaleLowerCase('tr').match(/\p{L}+/gu) || [];
 // Aramada büyük/küçük harf ve Türkçe harf farkını yok sayar; uzunluğu korur.
 const MAP = { ı: 'i', İ: 'i', I: 'i', ş: 's', Ş: 's', ğ: 'g', Ğ: 'g', ü: 'u', Ü: 'u', ö: 'o', Ö: 'o', ç: 'c', Ç: 'c', â: 'a', Â: 'a', î: 'i', Î: 'i', û: 'u', Û: 'u', '’': "'", '‘': "'" };
 export const fold = s => Array.from(s, c => MAP[c] || (c.toLowerCase().length === c.length ? c.toLowerCase() : c)).join('');
@@ -35,13 +50,15 @@ export class Extractor {
     const idx = [...new Set(Array.from({ length: 14 }, (_, k) => Math.floor((k + .5) * this.n / 14)))];
     const pages = await Promise.all(idx.map(p => this.raw(p)));
     const sizes = [];
-    let chars = 0, good = 0, bad = 0;
-    for (const r of pages) for (const l of r.lines) {
+    let chars = 0, good = 0, bad = 0, all = 0, cut = 0, odd = 0;
+    for (const r of pages) r.lines.forEach((l, i) => {
+      if (cutAt(l, r.lines[i + 1])) { all++; if (l.g > .2 && l.g < .5) cut++; else if (l.g >= .5) odd++; }
       sizes.push([l.h, l.t.length]);
       chars += l.t.length;
       good += (l.t.match(/[ğışİŞĞ]/g) || []).length;
       bad += (l.t.match(/[ðþýÐÞÝ]/g) || []).length;
-    }
+    });
+    this.lost = cut > 5 && cut > all * .08 && cut > odd * 3; // satır sonu tireleri kayıp
     this.scan = chars / idx.length < 60;
     this.body = mode(sizes, .5) || 11;
     // Eski Türkçe PDF'lerde ğ ş ı harfleri ð þ ý olarak çıkar.
@@ -101,7 +118,9 @@ export class Extractor {
       t = this.tr(t);
       l.t = t.normalize('NFC');
     }
-    return { w: vp.width, h: vp.height, lines: out.filter(l => l.t) };
+    out = out.filter(l => l.t);
+    gaps(out);
+    return { w: vp.width, h: vp.height, lines: out };
   }
 
   static edges(r) {
@@ -122,7 +141,8 @@ export class Extractor {
     const norm = l => fold(l.t).replace(/\d+/g, ' ').replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '').replace(/\s+/g, ' ') || fold(l.t).replace(/\d+/g, '#');
     // Bölüm adı her birkaç sayfada değişse de "5 / MÂİDE SÛRESİ" kalıbı aynı kalır
     const shape = l => /\d/.test(l.t) && /\p{Lu}{2}/u.test(l.t) && !/\p{Ll}/u.test(l.t) ? l.t.replace(/\p{L}[\p{L}’'‘.\s-]*/gu, 'A').replace(/[\d\s]+/g, '') : '';
-    const other = (await Promise.all(near)).map(q => Extractor.edges(q).map(l => ({ k: norm(l), s: shape(l), y: l.y / q.h })));
+    const around = await Promise.all(near);
+    const other = around.map(q => Extractor.edges(q).map(l => ({ k: norm(l), s: shape(l), y: l.y / q.h })));
     const drop = new Set();
     for (const l of Extractor.edges(r)) {
       const k = norm(l), y = l.y / r.h, bare = l.t.replace(/[\s\-–—.|•*\[\]]/g, '');
@@ -133,6 +153,17 @@ export class Extractor {
     }
     const lines = r.lines.filter(l => !drop.has(l));
     if (lines.reduce((s, l) => s + l.t.length, 0) < 12) return { paras: [{ k: 'fig', t: '', p, i: 0 }], fig: true };
+    if (this.lost) {
+      const v = new Set([r, ...around].flatMap(q => q.lines.flatMap(l => words(l.t).slice(1, -1))));
+      for (let i = 0; i < lines.length; i++) {
+        const l = lines[i], n = lines[i + 1];
+        if (!/\p{L}$/u.test(l.t) || (n && !LOW.test(n.t))) continue;
+        const a = words(l.t).at(-1), b = n && words(n.t)[0];
+        // Satır rastgele de bir tire boyu kısa kalabilir: ikisi de başlı başına kelimeyse ayrı bırak
+        const whole = !!b && !v.has(a + b) && (ALONE.has(b) || (b.length > 4 && v.has(a) && v.has(b)));
+        l.cut = (l.g > .2 && l.g < .55 && !whole) || (!!b && v.has(a + b) && !(v.has(a) && v.has(b)));
+      }
+    }
     return { paras: this.#paras(lines, r, p) };
   }
 
@@ -169,23 +200,25 @@ export class Extractor {
           (indent && !(prev.x0 - left > B * .7)) || (indent && END.test(prev.t)) || (END.test(prev.t) && /^[—–•]/.test(l.t));
         if (dy < 0) brk = END.test(prev.t) || indent;
         if (NOTE.test(l.t) && (prev.x0 - l.x0 > B * .7 || (Math.abs(prev.x0 - l.x0) < 3 && END.test(prev.t) && NOTE.test(prev.t)))) brk = true;
-        else if (HY.test(prev.t) && LOW.test(l.t)) brk = false; // kelimenin devamı
+        else if ((HY.test(prev.t) || prev.cut) && LOW.test(l.t)) brk = false; // kelimenin devamı
       }
       if (brk) {
         cur = { k: size, t: l.t, p, i: out.length, c: size !== 'n' && centre, ind: indent || centre, cap, gap: dy > lead * 1.9, first: l };
         out.push(cur);
-      } else cur.t = Extractor.join(cur.t, l.t);
+      } else cur.t = Extractor.join(cur.t, l.t, prev.cut);
       cur.last = l;
       prev = l;
     }
     for (const q of out) {
+      q.cut = !!q.last.cut;
       q.full = right - q.last.x1 < width * .1;
       delete q.first; delete q.last; delete q.cap;
     }
     return out;
   }
 
-  static join(a, b) {
+  static join(a, b, cut) {
+    if (cut && LOW.test(b)) return a + b;
     if (/\u00ad$/.test(a)) return a.slice(0, -1) + b;
     if (HY.test(a)) {
       if (/^[ıiuüîû](\s|$)/.test(b) || (/^\p{Lu}/u.test(b) && /(^|[^\p{L}])\p{L}{2}-$/u.test(a))) return a + b; // Kur’an-ı, el-Furkân
@@ -196,14 +229,14 @@ export class Extractor {
 
   static continues(a, b) {
     if (!a || !b || a.k !== 'p' || b.k !== 'p' || a.c || b.c) return false;
-    if (/\p{L}[-‐\u00ad]$/u.test(a.t)) return true;
+    if (HY.test(a.t)) return true;
     if (LOW.test(b.t) && !/[.!?…]$/.test(a.t)) return true;
     return !b.ind && a.full && !/^[—–•]/.test(b.t);
   }
 
   // Dipnotun sonraki sayfaya taşan kısmı
   static noteOn(a, b) {
-    return !!a && !!b && !NOTE.test(b.t) && !/^[*†]/.test(b.t) && (HY.test(a.t) ? LOW.test(b.t) : !/[.!?…]["”»’')\]]?\d*$/.test(a.t) && a.full);
+    return !!a && !!b && !NOTE.test(b.t) && !/^[*†]/.test(b.t) && (HY.test(a.t) || a.cut ? LOW.test(b.t) : !/[.!?…]["”»’')\]]?\d*$/.test(a.t) && a.full);
   }
 
   // [a, b) sayfa aralığının paragrafları. Sayfa sınırını aşan paragraf başladığı sayfaya yazılır.
@@ -246,7 +279,8 @@ export class Extractor {
   }
 
   #glue(a, f) {
-    const t = Extractor.join(a.t, f.t);
+    const t = Extractor.join(a.t, f.t, a.cut);
+    a.cut = f.cut;
     a.joins.push({ p: f.p, i: f.i, o: t.length - f.t.length });
     a.t = t;
     a.full = f.full;
