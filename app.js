@@ -17,7 +17,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // ---------- Ayarlar (bu cihaza özel: telefon ve PC farklı punto ister)
 const phone = Math.min(screen.width, innerWidth) < 700;
-const cfg = { v: 5, theme: 'kagit', turn: 'book', warm: 'off', care: 60, light: 100, fs: phone ? 19 : 20, lh: 1.55, pad: 1, font: 'Literata', just: !phone, crop: true, fit: 'auto', pages: 'auto', zoom: 1, mode: phone ? 'text' : 'page', sort: 'read' };
+const cfg = { v: 5, awake: true, theme: 'kagit', turn: 'book', warm: 'off', care: 60, light: 100, fs: phone ? 19 : 20, lh: 1.55, pad: 1, font: 'Literata', just: !phone, crop: true, fit: 'auto', pages: 'auto', zoom: 1, mode: phone ? 'text' : 'page', sort: 'read' };
 try {
   const old = JSON.parse(localStorage.okur || '{}');
   if ((old.v || 1) < 2) delete old.theme; // eski siyah/krem zeminden kâğıda geç
@@ -244,6 +244,7 @@ async function openBook(id) {
     if (cfg.turn !== 'book') $('load').hidden = true;
     else { $('load').classList.add('open'); await wait(900); if (job !== R.job) return; $('load').hidden = true; }
     $('stage').focus({ preventScroll: true });
+    awake.last = Date.now(); keepAwake();
     try { localStorage.okurSon = id; } catch { /* şart değil */ }
     if (R.ex.scan && cfg.mode === 'text') toast('Bu kitap taranmış resimlerden oluşuyor, özgün sayfalarıyla açıldı.');
   } catch (e) {
@@ -271,6 +272,7 @@ function closeBook() {
   $('toast').hidden = true;
   R.doc?.loadingTask.destroy();
   Object.assign(R, { book: null, doc: null, ex: null });
+  keepAwake();
   flying?.finish();
   R.cache.clear(); sheets.clear();
   $('flow').replaceChildren(); $('spread').replaceChildren();
@@ -929,6 +931,7 @@ function panelLook() {
     seg('Mavi ışığı azalt', [['off', 'Kapalı'], ['auto', 'Saate göre'], ['on', 'Hep açık']], cfg.warm, v => { cfg.warm = v; saveCfg(); look(); }),
     range('Azaltma gücü', 'care', 10, 100, 5, v => '%' + v, look),
     seg('Sayfa çevirme', [['book', 'Kitap gibi'], ['slide', 'Hızlı']], cfg.turn, v => { cfg.turn = v; saveCfg(); }));
+  if (navigator.wakeLock) sb.append(seg('Okurken ekran', [[true, 'Açık kalsın'], [false, 'Kendi kapansın']], cfg.awake, v => { cfg.awake = v; saveCfg(); keepAwake(); }));
   sb.append(seg('Sayfa düzeni', [['auto', 'Otomatik'], ['one', 'Tek sayfa'], ['two', 'İki sayfa']], cfg.pages, v => { Object.assign(cfg, { pages: v, zoom: 1, fit: 'auto' }); saveCfg(); relay(); panelLook(); }));
   if (R.mode === 'text') sb.append(
     range('Yazı boyutu', 'fs', 14, 38, 1, v => v),
@@ -1059,6 +1062,24 @@ addEventListener('okur-ciz', paintLib);
 addEventListener('pagehide', () => savePos());
 let rsT;
 new ResizeObserver(() => { clearTimeout(rsT); rsT = setTimeout(relay, 120); }).observe($('stage'));
+
+// Kitap açıkken ekran kapanmaz. 20 dakika hiç dokunulmazsa (uyuyakalma) bırakılır, ilk dokunuşta geri gelir.
+const awake = { lock: null, busy: false, last: Date.now() };
+async function keepAwake() {
+  const want = cfg.awake && !!R.book && !document.hidden && Date.now() - awake.last < 20 * 6e4;
+  if (!want) { const l = awake.lock; awake.lock = null; l?.release().catch(() => {}); return; }
+  if (awake.lock || awake.busy || !navigator.wakeLock) return;
+  awake.busy = true;
+  try {
+    const l = awake.lock = await navigator.wakeLock.request('screen');
+    l.addEventListener('release', () => { if (awake.lock === l) awake.lock = null; });
+  } catch { /* pil tasarrufu ya da tarayıcı izin vermedi */ }
+  awake.busy = false;
+  if (awake.lock && (!cfg.awake || !R.book)) keepAwake();
+}
+for (const t of ['pointerdown', 'keydown', 'wheel']) addEventListener(t, () => { awake.last = Date.now(); keepAwake(); }, { capture: true, passive: true });
+document.addEventListener('visibilitychange', () => { awake.last = Date.now(); keepAwake(); });
+setInterval(keepAwake, 3e4);
 
 // Kâğıt dokusu bir kez resme çevrilir; yoksa tarayıcı onu her katmanda yeniden hesaplar.
 (async () => {
