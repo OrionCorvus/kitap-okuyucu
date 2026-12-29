@@ -1,5 +1,6 @@
 // PDF sayfalarını akışkan metne çevirir: satır -> paragraf, üstbilgi/altbilgi temizliği, tire birleştirme.
 import { Util } from './lib/pdf.js';
+import { SUS, loadLex, correct } from './duzelt.js';
 
 const END = /[.!?…:;"”»’')\]]$/;
 const LOW = /^[a-zçğıöşüâîû]/;
@@ -44,17 +45,20 @@ export class Extractor {
     this.cleans = new Map();
     this.fix = false;
     this.lang = 'tr';
+    this.ocr = false; // yazısı taramadan okunmuş, harf hataları var
+    this.mend = true;
   }
 
   async init() {
     const idx = [...new Set(Array.from({ length: 14 }, (_, k) => Math.floor((k + .5) * this.n / 14)))];
     const pages = await Promise.all(idx.map(p => this.raw(p)));
     const sizes = [];
-    let chars = 0, good = 0, bad = 0, all = 0, cut = 0, odd = 0;
+    let chars = 0, good = 0, bad = 0, all = 0, cut = 0, odd = 0, sus = 0;
     for (const r of pages) r.lines.forEach((l, i) => {
       if (cutAt(l, r.lines[i + 1])) { all++; if (l.g > .2 && l.g < .5) cut++; else if (l.g >= .5) odd++; }
       sizes.push([l.h, l.t.length]);
       chars += l.t.length;
+      sus += (l.t.match(SUS) || []).length;
       good += (l.t.match(/[ğışİŞĞ]/g) || []).length;
       bad += (l.t.match(/[ðþýÐÞÝ]/g) || []).length;
     });
@@ -64,6 +68,8 @@ export class Extractor {
     // Eski Türkçe PDF'lerde ğ ş ı harfleri ð þ ý olarak çıkar.
     this.fix = bad > 5 && good < bad / 10;
     this.lang = good + bad > chars / 400 ? 'tr' : 'en';
+    this.ocr = this.lang === 'tr' && sus > (this.lost ? 0 : 2);
+    if (this.ocr) loadLex();
     this.raws.clear();
   }
 
@@ -272,6 +278,10 @@ export class Extractor {
       out.push(...ps);
       const l = lastText(ps);
       if (l) { tail = l; skip = false; } else if (cont) tail.full = f.full; else if (ps.length) { tail = null; skip = false; }
+    }
+    if (this.ocr && this.mend) { // sözlük inemezse (internetsiz ilk açılış) metin olduğu gibi kalır
+      await Promise.race([loadLex(), new Promise(r => setTimeout(r, 8000))]);
+      out.forEach(correct);
     }
     // Uzak sayfaların ham verisini bellekte tutma
     if (this.raws.size > 80) for (const q of this.raws.keys()) if (q < a - 20 || q > b + 20) this.raws.delete(q);

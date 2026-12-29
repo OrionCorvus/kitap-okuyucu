@@ -1,2 +1,6 @@
 pdf.js 4.10.38 (Mozilla, Apache 2.0, see LICENSE).
 Change: pdf.worker.js drops zero-width spaces between syllables in text extraction (search for "okur:").
+
+sozluk.txt: Turkish word frequencies derived from FrequencyWords by Hermit Dave (https://github.com/hermitdave/FrequencyWords),
+based on OpenSubtitles 2018. Content licensed CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/).
+Changes: folded to lower case, words seen fewer than 20 times removed, counts reduced to log steps, prefix-compressed.

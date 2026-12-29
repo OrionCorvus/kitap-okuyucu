@@ -83,10 +83,32 @@ export default function (X) {
     return chars.get(p);
   }
   const lineRects = cs => { const out = []; for (const c of cs) { const l = out.at(-1); if (l && Math.abs(l.y - c.y) < c.h * .4 && c.x >= l.x - 1) { l.w = Math.max(l.w, c.x + c.w - l.x); l.h = Math.max(l.h, c.h); } else out.push({ x: c.x, y: c.y, w: c.w, h: c.h }); } return out; };
+  // Yaklaşık arama: metin görünümünde düzeltilen harfler sayfadaki yazıyla birebir tutmaz. En yakın yeri [baş, son) verir.
+  function close(hay, w, most = .2) {
+    const n = w.length, D = Array.from({ length: n + 1 }, (_, i) => i), S = new Array(n + 1).fill(0);
+    let best = null;
+    for (let j = 1; j <= hay.length; j++) {
+      let d = D[0], s = S[0];
+      S[0] = j; D[0] = 0;
+      for (let i = 1; i <= n; i++) {
+        const u = D[i], us = S[i], sub = d + (w[i - 1] === hay[j - 1] ? 0 : 1);
+        if (sub <= u + 1 && sub <= D[i - 1] + 1) { D[i] = sub; S[i] = s; } else if (u < D[i - 1]) D[i] = u + 1; else { D[i] = D[i - 1] + 1; S[i] = S[i - 1]; }
+        d = u; s = us;
+      }
+      if (D[n] <= n * most && (!best || D[n] < best.d)) best = { d: D[n], a: S[n], b: j };
+    }
+    return best;
+  }
   async function findOn(p, s) {
     const pc = await pageChars(p), t = strip(s.t).t, b = strip(s.b || '').t;
     let k = pc.s.indexOf(b + t);
     k = k < 0 ? pc.s.indexOf(t) : k + b.length;
+    if (k < 0 && t && R.ex.ocr) {
+      const A = close(pc.s, b + t.slice(0, 60)), E = close(pc.s, (b + t).slice(-80));
+      if (!A || !E) return [];
+      const pre = b ? close(pc.s.slice(A.a, A.b), b, .4) : null, from = A.a + (pre ? pre.b : 0);
+      return E.b > from ? lineRects(pc.c.slice(from, E.b)) : [];
+    }
     return k < 0 || !t ? [] : lineRects(pc.c.slice(k, k + t.length));
   }
   function nearChar(pc, x, y) {
@@ -108,12 +130,18 @@ export default function (X) {
           if ((q.joins?.findLast(j => j.o <= o)?.p ?? q.p) === p) return [k, o]; // aynı cümle komşu sayfada da geçebilir
         }
       }
+      if (!R.ex.ocr) return;
+      const pre = pc.s.slice(Math.max(0, i - 40), i), w = pre.length > 11 ? pre : pc.s.slice(i, i + 40);
+      let best = null;
+      for (let k = 0; k < ps.length; k++) { const h = w && close(st[k].t, w); if (h && (!best || h.d < best.d)) best = { ...h, k }; }
+      if (best) return [best.k, st[best.k].at[Math.min(w === pre ? best.b : best.a, st[best.k].at.length - 1)]];
     };
     const A = loc(a);
     if (!A) return null;
     let k = A[0], left = b - a + st[k].at.indexOf(A[1]); // son harf: baştan aynı sayıda harf ilerle
     while (left >= st[k].at.length) { left -= st[k].at.length; if (++k >= ps.length) return null; }
-    const B = [k, st[k].at[left]];
+    const B = (R.ex.ocr && loc(b)) || [k, st[k].at[left]];
+    if (B[0] < A[0] || (B[0] === A[0] && B[1] < A[1])) return null;
     const f = ps[A[0]].t, g = ps[B[0]].t; // satır sonunda tireyle bölünmüş sözcüğü tamamla
     while (A[1] > 0 && W.test(f[A[1] - 1]) && W.test(f[A[1]])) A[1]--;
     while (B[1] < g.length - 1 && W.test(g[B[1] + 1]) && W.test(g[B[1]])) B[1]++;
@@ -139,6 +167,10 @@ export default function (X) {
         let hit = null;
         for (const e of t ? near : []) { const q = strip(e.q.t), k = q.t.indexOf(w); if (k >= 0) { hit = [e.q.p, e.q.i, q.at[k + skip], q.at[k + w.length - 1] + 1]; break; } }
         if (hit) { out.push(hit.join()); break; }
+        if (!skip && R.ex.ocr && t.length > 5) { // yazım düzeltilmiş ya da düzeltme kapatılmış
+          for (const e of near) { const q = strip(e.q.t), h = close(q.t, t); if (h && h.b > h.a && (!hit || h.d < hit.d)) hit = { d: h.d, s: [e.q.p, e.q.i, q.at[h.a], q.at[h.b - 1] + 1].join() }; }
+          if (hit) out.push(hit.s);
+        }
       }
     }
     return out.length ? out : e0 ? [] : m.r;

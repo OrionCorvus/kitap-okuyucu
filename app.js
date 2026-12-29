@@ -17,7 +17,7 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 // ---------- Ayarlar (bu cihaza özel: telefon ve PC farklı punto ister)
 const phone = Math.min(screen.width, innerWidth) < 700;
-const cfg = { v: 5, awake: true, theme: 'kagit', turn: 'book', warm: 'off', care: 60, light: 100, fs: phone ? 19 : 20, lh: 1.55, pad: 1, font: 'Literata', just: !phone, crop: true, fit: 'auto', pages: 'auto', zoom: 1, mode: phone ? 'text' : 'page', sort: 'read' };
+const cfg = { v: 5, awake: true, mend: true, theme: 'kagit', turn: 'book', warm: 'off', care: 60, light: 100, fs: phone ? 19 : 20, lh: 1.55, pad: 1, font: 'Literata', just: !phone, crop: true, fit: 'auto', pages: 'auto', zoom: 1, mode: phone ? 'text' : 'page', sort: 'read' };
 try {
   const old = JSON.parse(localStorage.okur || '{}');
   if ((old.v || 1) < 2) delete old.theme; // eski siyah/krem zeminden kâğıda geç
@@ -229,6 +229,7 @@ async function openBook(id) {
     if (job !== R.job) return doc.loadingTask.destroy();
     R.doc = doc;
     R.ex = new Extractor(doc);
+    R.ex.mend = cfg.mend;
     await R.ex.init();
     await outline();
     if (job !== R.job) return;
@@ -931,6 +932,7 @@ function panelLook() {
     seg('Mavi ışığı azalt', [['off', 'Kapalı'], ['auto', 'Saate göre'], ['on', 'Hep açık']], cfg.warm, v => { cfg.warm = v; saveCfg(); look(); }),
     range('Azaltma gücü', 'care', 10, 100, 5, v => '%' + v, look),
     seg('Sayfa çevirme', [['book', 'Kitap gibi'], ['slide', 'Hızlı']], cfg.turn, v => { cfg.turn = v; saveCfg(); }));
+  if (R.ex.ocr && R.mode === 'text') sb.append(seg('Tarama hataları', [[true, 'Düzelt'], [false, 'Olduğu gibi']], cfg.mend, v => { cfg.mend = R.ex.mend = v; saveCfg(); R.cache.clear(); show(); }));
   if (navigator.wakeLock) sb.append(seg('Okurken ekran', [[true, 'Açık kalsın'], [false, 'Kendi kapansın']], cfg.awake, v => { cfg.awake = v; saveCfg(); keepAwake(); }));
   sb.append(seg('Sayfa düzeni', [['auto', 'Otomatik'], ['one', 'Tek sayfa'], ['two', 'İki sayfa']], cfg.pages, v => { Object.assign(cfg, { pages: v, zoom: 1, fit: 'auto' }); saveCfg(); relay(); panelLook(); }));
   if (R.mode === 'text') sb.append(
