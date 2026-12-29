@@ -127,6 +127,22 @@ export default function (X) {
     if (!R.doc) return;
     if (R.mode === 'text') paintText(); else paintPage();
   };
+  // İşaretin paragraf yeri: metin yeniden ayrıştırılınca kaymışsa kayıtlı yazıdan bulunur
+  function where(m, map) {
+    if (!m.r?.length || !m.s?.length) return m.r || [];
+    const r0 = nums(m.r[0]), e0 = map.get(r0[0] + ',' + r0[1]), want = strip(m.t || '').t.slice(0, 40);
+    if (!want || (e0 && strip(e0.q.t.slice(r0[2], r0[3])).t.slice(0, want.length) === want)) return m.r;
+    const near = [...map.values()].filter(e => Math.abs(e.q.p - r0[0]) < 3), out = [];
+    for (const s of m.s) {
+      const t = strip(s.t).t, b = strip(s.b || '').t;
+      for (const [w, skip] of [[b + t, b.length], [t, 0]]) {
+        let hit = null;
+        for (const e of t ? near : []) { const q = strip(e.q.t), k = q.t.indexOf(w); if (k >= 0) { hit = [e.q.p, e.q.i, q.at[k + skip], q.at[k + w.length - 1] + 1]; break; } }
+        if (hit) { out.push(hit.join()); break; }
+      }
+    }
+    return out.length ? out : e0 ? [] : m.r;
+  }
   function paintText() {
     const roll = $('roll').getBoundingClientRect(), map = new Map(els().map(e => [key(e.q), e])), under = [], top = $('inkt');
     const paths = [];
@@ -140,7 +156,7 @@ export default function (X) {
         continue;
       }
       let end = null;
-      for (const s of m.r || []) { const [p, i, o, e] = nums(s), t = map.get(p + ',' + i); if (t) for (const r of rectsOf(t, o, e)) { under.push(box(id, m, r.left - roll.left, r.top - roll.top, r.width, r.height)); end = r; } }
+      for (const s of where(m, map)) { const [p, i, o, e] = nums(s), t = map.get(p + ',' + i); if (t) for (const r of rectsOf(t, o, e)) { under.push(box(id, m, r.left - roll.left, r.top - roll.top, r.width, r.height)); end = r; } }
       if (end && m.note) under.push(pin(id, end.right - roll.left, end.top - roll.top));
     }
     $('under').replaceChildren(...under); top.replaceChildren(...paths);

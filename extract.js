@@ -4,6 +4,8 @@ import { Util } from './lib/pdf.js';
 const END = /[.!?…:;"”»’')\]]$/;
 const LOW = /^[a-zçğıöşüâîû]/;
 const ROMAN = /^[ivxlcdm]+$/i;
+const HY = /\p{L}[-‐\u00ad]$/u; // satır sonunda bölünmüş kelime
+const NOTE = /^\d{1,3}(\s?[,–-]\s?\d{1,3})*\s?[.)]\s/; // numarayla başlayan ayet, madde ya da dipnot
 const median = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0;
 const mode = (a, step) => {
   const m = new Map();
@@ -95,7 +97,7 @@ export class Extractor {
       }
     }
     for (const l of out) {
-      let t = l.t.replace(/[\u0000-\u001f\ufffe\uffff]/g, '').replace(/\s+/g, ' ').trim();
+      let t = l.t.replace(/[\u0002\u001f\ufffe¬]\s*$/, '\u00ad').replace(/\u00ad(?!\s*$)/g, '').replace(/[\u0000-\u001f\ufffe\uffff]/g, '').replace(/\s+/g, ' ').trim();
       t = this.tr(t);
       l.t = t.normalize('NFC');
     }
@@ -116,13 +118,17 @@ export class Extractor {
     const r = await this.raw(p);
     const near = [];
     for (let q = Math.max(0, p - 5); q <= Math.min(this.n - 1, p + 5); q++) if (q !== p) near.push(this.raw(q));
-    const norm = l => fold(l.t).replace(/\d+/g, '#').replace(/\s+/g, ' ');
-    const other = (await Promise.all(near)).map(q => Extractor.edges(q).map(l => ({ k: norm(l), y: l.y / q.h })));
+    // Sayfa numarası bazen başlıkla aynı satırda çıkar; rakamları ve uçtaki işaretleri saymadan karşılaştır
+    const norm = l => fold(l.t).replace(/\d+/g, ' ').replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '').replace(/\s+/g, ' ') || fold(l.t).replace(/\d+/g, '#');
+    // Bölüm adı her birkaç sayfada değişse de "5 / MÂİDE SÛRESİ" kalıbı aynı kalır
+    const shape = l => /\d/.test(l.t) && /\p{Lu}{2}/u.test(l.t) && !/\p{Ll}/u.test(l.t) ? l.t.replace(/\p{L}[\p{L}’'‘.\s-]*/gu, 'A').replace(/[\d\s]+/g, '') : '';
+    const other = (await Promise.all(near)).map(q => Extractor.edges(q).map(l => ({ k: norm(l), s: shape(l), y: l.y / q.h })));
     const drop = new Set();
     for (const l of Extractor.edges(r)) {
       const k = norm(l), y = l.y / r.h, bare = l.t.replace(/[\s\-–—.|•*\[\]]/g, '');
       const margin = y < .14 || y > .86;
       if (margin && (/^\d{1,4}$/.test(bare) || (ROMAN.test(bare) && bare.length < 7 && y > .86))) drop.add(l);
+      else if (margin && shape(l) && other.filter(o => o.some(e => e.s === shape(l) && Math.abs(e.y - y) < .012)).length >= 3) drop.add(l);
       else if (other.filter(o => o.some(e => e.k === k && Math.abs(e.y - y) < .025)).length >= 2) drop.add(l);
     }
     const lines = r.lines.filter(l => !drop.has(l));
@@ -134,7 +140,10 @@ export class Extractor {
     const B = this.body;
     const body = lines.filter(l => Math.abs(l.h - B) < .12 * B);
     const base = body.length > 2 ? body : lines;
-    const left = mode(base.map(l => [l.x0, 1]), 3);
+    let left = mode(base.map(l => [l.x0, 1]), 3);
+    // Numaralar dışarıda, metin içeride duruyorsa sol kenar metnin kenarıdır
+    const at = base.filter(l => Math.abs(l.x0 - left) < 3), inn = base.filter(l => l.x0 - left > B * .7 && l.x0 - left < r.w * .15 && !NOTE.test(l.t));
+    if (at.length > 1 && at.filter(l => NOTE.test(l.t)).length > at.length * .7 && inn.length > 1) left = mode(inn.map(l => [l.x0, 1]), 3);
     const right = Math.max(...base.map(l => l.x1));
     const width = Math.max(right - left, r.w * .3);
     const dys = [];
@@ -143,14 +152,15 @@ export class Extractor {
     const out = [];
     let cur = null, prev = null;
     for (const l of lines) {
-      const size = l.h > B * 1.17 ? 'h' : l.h < B * .87 && l.y > r.h * .5 ? 'n' : 'p';
+      const dy = prev ? l.y - prev.y : 0;
+      const small = l.h < B * .87 || (l.h < B * .93 && (cur?.k === 'n' ? Math.abs(l.h - prev.h) < .3 : NOTE.test(l.t) && dy > lead * 1.2));
+      const size = l.h > B * 1.17 ? 'h' : small && l.y > r.h * .5 ? 'n' : 'p';
       const mid = (l.x0 + l.x1) / 2 - (left + right) / 2;
       const centre = Math.abs(mid) < width * .04 && l.x0 - left > width * .09;
       const indent = l.x0 - left > B * .7 && l.x0 - left < width * .3;
       // Süslü ilk harf (drop cap)
       if (cur?.cap) { cur.t += l.t; cur.k = 'p'; cur.cap = false; cur.last = l; prev = l; continue; }
       const cap = size === 'h' && l.t.length === 1 && /\p{Lu}/u.test(l.t) && l.h > B * 1.8;
-      const dy = prev ? l.y - prev.y : 0;
       let brk = !cur || cur.k !== size || cap;
       if (!brk && size === 'h') brk = dy > l.h * 2 || dy < 0 || Math.abs(l.h - prev.h) > 1.5;
       else if (!brk) {
@@ -158,6 +168,8 @@ export class Extractor {
         brk = centre || cur.c || dy > lead * 1.45 || short > width * .25 || (END.test(prev.t) && short > width * .06) ||
           (indent && !(prev.x0 - left > B * .7)) || (indent && END.test(prev.t)) || (END.test(prev.t) && /^[—–•]/.test(l.t));
         if (dy < 0) brk = END.test(prev.t) || indent;
+        if (NOTE.test(l.t) && (prev.x0 - l.x0 > B * .7 || (Math.abs(prev.x0 - l.x0) < 3 && END.test(prev.t) && NOTE.test(prev.t)))) brk = true;
+        else if (HY.test(prev.t) && LOW.test(l.t)) brk = false; // kelimenin devamı
       }
       if (brk) {
         cur = { k: size, t: l.t, p, i: out.length, c: size !== 'n' && centre, ind: indent || centre, cap, gap: dy > lead * 1.9, first: l };
@@ -175,7 +187,10 @@ export class Extractor {
 
   static join(a, b) {
     if (/\u00ad$/.test(a)) return a.slice(0, -1) + b;
-    if (/\p{L}[-‐]$/u.test(a) && LOW.test(b)) return a.slice(0, -1) + b;
+    if (HY.test(a)) {
+      if (/^[ıiuüîû](\s|$)/.test(b) || (/^\p{Lu}/u.test(b) && /(^|[^\p{L}])\p{L}{2}-$/u.test(a))) return a + b; // Kur’an-ı, el-Furkân
+      if (LOW.test(b)) return a.slice(0, -1) + b;
+    }
     return a + ' ' + b;
   }
 
@@ -186,19 +201,37 @@ export class Extractor {
     return !b.ind && a.full && !/^[—–•]/.test(b.t);
   }
 
+  // Dipnotun sonraki sayfaya taşan kısmı
+  static noteOn(a, b) {
+    return !!a && !!b && !NOTE.test(b.t) && !/^[*†]/.test(b.t) && (HY.test(a.t) ? LOW.test(b.t) : !/[.!?…]["”»’')\]]?\d*$/.test(a.t) && a.full);
+  }
+
   // [a, b) sayfa aralığının paragrafları. Sayfa sınırını aşan paragraf başladığı sayfaya yazılır.
   async build(a, b) {
     const lastText = ps => ps.findLast(q => q.k !== 'n');
     const firstText = ps => ps.find(q => q.k !== 'n');
+    const lastNote = ps => ps.at(-1)?.k === 'n' ? ps.at(-1) : null;
+    let note = null, nskip = false;
     const out = [];
     let tail = null, skip = false;
-    if (a > 0) tail = lastText((await this.clean(a - 1)).paras), skip = true;
+    if (a > 0) { const ps = (await this.clean(a - 1)).paras; tail = lastText(ps); note = lastNote(ps); skip = nskip = true; }
     const all = await Promise.all(Array.from({ length: Math.min(b + 1, this.n) - a }, (_, k) => this.clean(a + k)));
     for (let k = 0; k < all.length; k++) {
       const p = a + k, ps = all[k].paras.map(q => ({ ...q, joins: [] }));
       const f = firstText(ps);
       const cont = Extractor.continues(tail, f);
-      if (p >= b) { if (cont && !skip) this.#glue(tail, f); break; }
+      const fn = ps.find(q => q.k === 'n'), nc = Extractor.noteOn(note, fn);
+      if (p >= b) {
+        if (cont && !skip) this.#glue(tail, f);
+        if (nc && !nskip) this.#glue(note, fn);
+        break;
+      }
+      const ln = lastNote(ps);
+      if (nc) {
+        if (!nskip) this.#glue(note, fn);
+        ps.splice(ps.indexOf(fn), 1);
+        if (ln === fn) note.full = fn.full; else { note = ln; nskip = false; }
+      } else { note = ln; nskip = false; }
       if (cont) {
         if (!skip) this.#glue(tail, f);
         ps.splice(ps.indexOf(f), 1);

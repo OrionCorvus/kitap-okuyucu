@@ -1,4 +1,4 @@
-const V = 'okur-4efc6ad29b', FILES = ["./", "app.css", "app.js", "config.js", "drive.js", "extract.js", "gizlilik.html", "icon-192.png", "icon-512.png", "icon-mask.png", "kur.js", "lib/pdf.js", "lib/pdf.worker.js", "manifest.webmanifest", "notes.js", "store.js"];
+const V = 'okur-f83b56e06e', FILES = ["./", "app.css", "app.js", "config.js", "drive.js", "extract.js", "gizlilik.html", "icon-192.png", "icon-512.png", "icon-mask.png", "kur.js", "lib/pdf.js", "lib/pdf.worker.js", "manifest.webmanifest", "notes.js", "store.js"];
 self.addEventListener('install', e => e.waitUntil(caches.open(V).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('okur-') && k !== V).map(k => caches.delete(k)))).then(() => self.clients.claim())));
 self.addEventListener('fetch', e => {
